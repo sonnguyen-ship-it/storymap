@@ -1,11 +1,23 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useI18n } from '../i18n/useI18n.js'
 import { supabase, supabaseInitError } from '../lib/supabase'
+import LanguageSwitcher from '../components/LanguageSwitcher'
 
 export default function Login({ onSwitchToSignup, onLoggedIn }) {
+  const { t } = useI18n()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+
+  // Dev only: pre-fill from .env (password field stays type="password" — not visible).
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    const devEmail = import.meta.env.VITE_DEV_LOGIN_EMAIL
+    const devPassword = import.meta.env.VITE_DEV_LOGIN_PASSWORD
+    if (typeof devEmail === 'string' && devEmail.trim()) setEmail(devEmail.trim())
+    if (typeof devPassword === 'string' && devPassword) setPassword(devPassword)
+  }, [])
 
   const canSubmit = useMemo(() => email.trim() && password.trim(), [email, password])
 
@@ -21,55 +33,58 @@ export default function Login({ onSwitchToSignup, onLoggedIn }) {
       })
       if (signInError) throw signInError
 
-      // Explicit navigation makes login feel instant even if auth state updates lag slightly.
       onLoggedIn?.()
     } catch (err) {
-      setError(err?.message ?? 'Login failed')
+      setError(err?.message ?? t('auth.loginFailed'))
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-50 flex items-center justify-center p-6">
-      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 shadow-lg">
-        <h1 className="text-2xl font-semibold">StoryMap</h1>
-        <p className="mt-1 text-sm text-zinc-400">Log in to your account.</p>
+    <div
+      className="notranslate relative flex min-h-screen items-center justify-center bg-[#ebebeb] p-6 text-zinc-900"
+      translate="no"
+    >
+      <div className="absolute right-4 top-4 z-10 sm:right-6 sm:top-6">
+        <LanguageSwitcher />
+      </div>
+      <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white p-8 shadow-xl ring-1 ring-zinc-200/80">
+        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">{t('common.storyMap')}</h1>
+        <p className="mt-1 text-sm text-zinc-500">{t('auth.logInSubtitle')}</p>
 
-        <form className="mt-6 space-y-4" onSubmit={onSubmit}>
-          <div className="space-y-1">
-            <label className="text-sm text-zinc-300">Email</label>
+        <form className="mt-8 space-y-4" onSubmit={onSubmit}>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium uppercase tracking-wide text-zinc-400">{t('auth.email')}</label>
             <input
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 outline-none focus:ring-2 focus:ring-indigo-500"
+              className="sm-input"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               type="email"
               autoComplete="email"
-              placeholder="you@example.com"
+              placeholder={t('auth.emailPlaceholder')}
               required
             />
           </div>
 
-          <div className="space-y-1">
-            <label className="text-sm text-zinc-300">Password</label>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium uppercase tracking-wide text-zinc-400">{t('auth.password')}</label>
             <input
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 outline-none focus:ring-2 focus:ring-indigo-500"
+              className="sm-input"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               type="password"
               autoComplete="current-password"
-              placeholder="••••••••"
+              placeholder={t('auth.passwordPlaceholder')}
               required
             />
           </div>
 
           {error ? (
-            <div className="rounded-xl border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-200">
-              {error}
-            </div>
+            <div className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200/80">{error}</div>
           ) : null}
           {supabaseInitError ? (
-            <div className="rounded-xl border border-amber-900/60 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">
+            <div className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200/80">
               {supabaseInitError}
             </div>
           ) : null}
@@ -77,25 +92,23 @@ export default function Login({ onSwitchToSignup, onLoggedIn }) {
           <button
             type="submit"
             disabled={!canSubmit || loading || !!supabaseInitError}
-            className="w-full rounded-xl bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-60"
+            className="sm-btn w-full py-2.5 font-semibold disabled:opacity-60"
           >
-            {loading ? 'Logging in…' : 'Log in'}
+            {loading ? t('auth.loggingIn') : t('auth.logIn')}
           </button>
         </form>
 
-        <div className="mt-4 text-sm text-zinc-400">
-          No account?{' '}
+        <div className="mt-6 text-center text-sm text-zinc-500">
+          {t('auth.noAccount')}{' '}
           <button
             type="button"
             onClick={onSwitchToSignup}
-            className="text-indigo-400 hover:text-indigo-300"
+            className="font-medium text-[var(--sm-accent)] hover:underline"
           >
-            Create one
+            {t('auth.createOne')}
           </button>
-          .
         </div>
       </div>
     </div>
   )
 }
-

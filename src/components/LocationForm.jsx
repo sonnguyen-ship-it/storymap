@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import StoryTextareaSlashTag from './StoryTextareaSlashTag'
+import StoryBlocksEditor from './StoryBlocksEditor'
+import { editorBlocksFromStory, firstImageUrlFromBlocks, formatStoryForSave, storyHasSaveableContent } from '../lib/storyBlocks'
+import { useI18n } from '../i18n/useI18n.js'
 
 export default function LocationForm({
   latlng,
@@ -9,29 +11,16 @@ export default function LocationForm({
   tagLocations = [],
   onTaggedLocationClick,
 }) {
+  const { t } = useI18n()
   const [name, setName] = useState('')
-  const [story, setStory] = useState('')
-  const [file, setFile] = useState(null)
+  const [blocks, setBlocks] = useState(() => editorBlocksFromStory(''))
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  const canSubmit = useMemo(() => name.trim() && story.trim() && latlng, [name, story, latlng])
-
-  async function uploadImageIfNeeded(userId) {
-    if (!file) return null
-
-    const ext = (file.name.split('.').pop() || 'jpg').toLowerCase()
-    const path = `${userId}/${crypto.randomUUID()}.${ext}`
-
-    const { error: uploadError } = await supabase.storage
-      .from('story-images')
-      .upload(path, file, { upsert: false })
-    if (uploadError) throw uploadError
-
-    // Assumes the bucket is Public. If you make it private, use createSignedUrl instead.
-    const { data } = supabase.storage.from('story-images').getPublicUrl(path)
-    return data?.publicUrl ?? null
-  }
+  const canSubmit = useMemo(
+    () => name.trim() && storyHasSaveableContent(blocks) && latlng,
+    [name, blocks, latlng],
+  )
 
   async function onSubmit(e) {
     e.preventDefault()
@@ -46,7 +35,8 @@ export default function LocationForm({
       if (userError) throw userError
       if (!user) throw new Error('Not authenticated')
 
-      const imageUrl = await uploadImageIfNeeded(user.id)
+      const storySave = formatStoryForSave(blocks)
+      const imageUrl = firstImageUrlFromBlocks(blocks)
 
       const { data: inserted, error: insertError } = await supabase
         .from('locations')
@@ -55,7 +45,7 @@ export default function LocationForm({
           name: name.trim(),
           latitude: latlng.lat,
           longitude: latlng.lng,
-          story: story.trim(),
+          story: storySave,
           image_url: imageUrl,
         })
         .select('*')
@@ -64,47 +54,37 @@ export default function LocationForm({
       if (insertError) throw insertError
       onCreated?.(inserted)
     } catch (err) {
-      setError(err?.message ?? 'Failed to create location')
+      setError(err?.message ?? t('form.failedCreate'))
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <form onSubmit={onSubmit} className="w-[320px] max-w-full space-y-4 rounded-xl bg-white p-4 mb-1">
+    <form onSubmit={onSubmit} className="w-[min(100vw-2rem,320px)] max-w-full space-y-3">
       <div className="text-xs text-zinc-500">
         {latlng ? (
           <>
-            Lat {latlng.lat.toFixed(5)}, Lng {latlng.lng.toFixed(5)}
+            {t('form.latLng', { lat: latlng.lat.toFixed(5), lng: latlng.lng.toFixed(5) })}
           </>
         ) : (
-          'Click the map to pick a spot'
+          t('form.pickSpotHint')
         )}
       </div>
 
       <input
         className="sm-input rounded-lg"
-        placeholder="Name (e.g. Cafe Giảng)"
+        placeholder={t('form.namePlaceholder')}
         value={name}
         onChange={(e) => setName(e.target.value)}
         required
       />
 
-      <StoryTextareaSlashTag
-        className="sm-input rounded-lg"
-        placeholder="Story… (type / to tag one of your locations)"
-        rows={4}
-        value={story}
-        onChange={setStory}
-        suggestions={tagLocations}
+      <StoryBlocksEditor
+        blocks={blocks}
+        onBlocksChange={setBlocks}
+        tagLocations={tagLocations}
         onTagClick={onTaggedLocationClick}
-      />
-
-      <input
-        className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm"
-        type="file"
-        accept="image/*"
-        onChange={(e) => setFile(e.target.files?.[0] ?? null)}
       />
 
       {error ? <div className="text-sm text-red-600">{error}</div> : null}
@@ -113,19 +93,18 @@ export default function LocationForm({
         <button
           type="submit"
           disabled={!canSubmit || loading}
-          className="flex-1 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="sm-btn flex-1 rounded-xl py-2.5 text-sm font-semibold disabled:opacity-60"
         >
-          {loading ? 'Saving…' : 'Add'}
+          {loading ? t('form.saving') : t('form.add')}
         </button>
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm hover:bg-zinc-50"
+          className="sm-btn-secondary rounded-xl px-4 py-2.5 text-sm"
         >
-          Cancel
+          {t('form.cancel')}
         </button>
       </div>
     </form>
   )
 }
-
