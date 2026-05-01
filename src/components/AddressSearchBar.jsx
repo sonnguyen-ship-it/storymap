@@ -36,6 +36,8 @@ function PrefixHighlight({ label, query }) {
 export default function AddressSearchBar({
   biasCountry = 'vn',
   localLocations = [],
+  /** When true, do not show the "Saved locations" name prefix list (labels + Nominatim still work). */
+  hideSavedNameMatches = false,
   onPick,
   onPickSavedLocation,
   floating = false,
@@ -56,6 +58,8 @@ export default function AddressSearchBar({
   const anchorRef = useRef(null)
   const [floatingStyle, setFloatingStyle] = useState(null)
   const abortRef = useRef(null)
+  const onOpenChangeRef = useRef(onOpenChange)
+  onOpenChangeRef.current = onOpenChange
   const query = q.trim()
   const labelPrefix = useMemo(() => {
     const raw = String(query ?? '').trim()
@@ -72,6 +76,7 @@ export default function AddressSearchBar({
   }, [query])
 
   const savedMatches = useMemo(() => {
+    if (hideSavedNameMatches) return []
     const nq = normalizeForMatch(query)
     if (nq.length < 1) return []
     const out = []
@@ -87,7 +92,7 @@ export default function AddressSearchBar({
       }
     }
     return out.slice(0, 6)
-  }, [localLocations, query])
+  }, [hideSavedNameMatches, localLocations, query])
 
   const labelMatches = useMemo(() => {
     if (!labelQuery) return []
@@ -179,9 +184,11 @@ export default function AddressSearchBar({
     }
   }, [biasCountry, headers, q])
 
+  // Notify only when `open` changes. Parent handlers are often inline (new ref each render);
+  // including them in the dependency array caused infinite update loops with `open === true`.
   useEffect(() => {
-    onOpenChange?.(open)
-  }, [onOpenChange, open])
+    onOpenChangeRef.current?.(open)
+  }, [open])
 
   useEffect(() => {
     if (closeSignal == null) return

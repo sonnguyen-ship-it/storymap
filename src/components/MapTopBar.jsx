@@ -64,33 +64,49 @@ export default function MapTopBar({
     }
   }, [pickerOpen])
 
-  function setRouteEnd(kind, loc) {
-    if (!loc) return
-    const lat = Number(loc?.latitude)
-    const lng = Number(loc?.longitude)
-    if (![lat, lng].every(Number.isFinite)) return
+  function toRoutePoint(loc) {
+    if (!loc) return null
+    const lat = Number(loc?.latitude ?? loc?.lat)
+    const lng = Number(loc?.longitude ?? loc?.lng ?? loc?.lon)
+    if (![lat, lng].every(Number.isFinite)) return null
+    return {
+      id: loc?.id ?? null,
+      lat,
+      lng,
+      name: String(loc?.name ?? loc?.display_name ?? '').trim(),
+    }
+  }
+
+  /** While walking: first pick sets destination; once origin+destination exist, next pick becomes `via` (middle) and keeps final `destination`. */
+  function mergeOnRouteSearchPick(loc) {
+    const payload = toRoutePoint(loc)
+    if (!payload) return
 
     onRouteChange?.((prev) => {
       const base = prev && typeof prev === 'object' ? prev : route
-      const next = {
-        ...(base ?? {}),
-        origin: { ...(base?.origin ?? {}) },
-        destination: { ...(base?.destination ?? {}) },
-      }
-      const payload = { id: loc?.id ?? null, lat, lng, name: String(loc?.name ?? '') }
-      if (kind === 'origin') next.origin = { ...next.origin, ...payload }
-      if (kind === 'destination') next.destination = { ...next.destination, ...payload }
-      return next
-    })
+      const o = base?.origin
+      const d = base?.destination
+      const oOk = o && [Number(o.lat), Number(o.lng)].every(Number.isFinite)
+      const dOk = d && [Number(d.lat), Number(d.lng)].every(Number.isFinite)
 
-    // If user changes destination in route mode, update the main map popup too.
-    if (kind === 'destination') {
-      try {
-        onSavedLocationPick?.(loc)
-      } catch {
-        // ignore
+      if (oOk && dOk) {
+        return {
+          ...base,
+          origin: { ...o },
+          destination: { ...d },
+          via: { ...payload },
+          focusVia: true,
+        }
       }
-    }
+
+      return {
+        ...base,
+        origin: { ...(base?.origin ?? {}) },
+        destination: { ...(base?.destination ?? {}), ...payload },
+        via: undefined,
+        focusVia: undefined,
+      }
+    })
   }
 
   return (
@@ -127,15 +143,16 @@ export default function MapTopBar({
             <div className="min-w-0 flex-1">
               <AddressSearchBar
                 localLocations={savedLocations}
+                hideSavedNameMatches
                 floating={false}
                 autoFocus
                 closeSignal={searchCloseSignal}
                 onPick={(r) => {
                   onGeocodePick?.(r)
-                  setRouteEnd('destination', { lat: r?.lat, lon: r?.lon, display_name: r?.display_name })
+                  mergeOnRouteSearchPick({ lat: r?.lat, lon: r?.lon, display_name: r?.display_name })
                 }}
                 onPickSavedLocation={(loc) => {
-                  setRouteEnd('destination', loc)
+                  mergeOnRouteSearchPick(loc)
                   onSavedLocationPick?.(loc)
                 }}
                 prefixSlot={

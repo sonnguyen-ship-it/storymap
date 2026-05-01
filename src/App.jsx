@@ -154,10 +154,13 @@ function AppRoutes() {
 
   function handleSavedLocationPick(loc) {
     if (!loc) return
+    const lat = Number(loc?.latitude ?? loc?.lat)
+    const lng = Number(loc?.longitude ?? loc?.lng ?? loc?.lon)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return
     setSearchMarker(null)
-    setSelectedLocation(loc)
+    setSelectedLocation({ ...loc, latitude: lat, longitude: lng })
     if (leafletMap) {
-      leafletMap.flyTo([loc.latitude, loc.longitude], Math.max(leafletMap.getZoom(), 15), { duration: 0.6 })
+      leafletMap.flyTo([lat, lng], Math.max(leafletMap.getZoom(), 15), { duration: 0.6 })
     }
   }
 

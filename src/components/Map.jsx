@@ -7,9 +7,6 @@ import { firstImageUrlFromBlocks, getStoryForLanguage, parseStory, storyUsesBloc
 import { useI18n } from '../i18n/useI18n.js'
 import { WhereToGoNextMapPopup } from './WhereToGoNext.jsx'
 import { Copy, Heart, LocateFixed, Minimize2, Navigation, Pencil, Share2, Trash2, X } from 'lucide-react'
-import AddressSearchBar from './AddressSearchBar.jsx'
-import { haversineKm } from '../lib/nearby.js'
-
 /**
  * Leaflet closes popups on map click using `preclick`, then the same gesture still fires a map `click`.
  * That click would otherwise start "add new location". We ignore the first map click after any popup closes,
@@ -62,7 +59,10 @@ function FlyTo({ target, suspend }) {
   useEffect(() => {
     if (!target || suspend) return
     if (target.id === 'geocode') return
-    map.flyTo([target.latitude, target.longitude], Math.max(map.getZoom(), 14), { duration: 0.6 })
+    const lat = Number(target?.latitude ?? target?.lat)
+    const lng = Number(target?.longitude ?? target?.lng ?? target?.lon)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return
+    map.flyTo([lat, lng], Math.max(map.getZoom(), 14), { duration: 0.6 })
   }, [map, target, suspend])
   return null
 }
@@ -123,7 +123,14 @@ function FitToRoute({ route, routeLine, suspend }) {
   useEffect(() => {
     if (suspend) return
     if (!route) return
-    const key = `${Number(route?.origin?.lat)},${Number(route?.origin?.lng)}|${Number(route?.destination?.lat)},${Number(route?.destination?.lng)}`
+    const oLat = Number(route?.origin?.lat)
+    const oLng = Number(route?.origin?.lng)
+    const dLat = Number(route?.destination?.lat)
+    const dLng = Number(route?.destination?.lng)
+    const vLat = Number(route?.via?.lat)
+    const vLng = Number(route?.via?.lng)
+    const hasVia = [vLat, vLng].every(Number.isFinite)
+    const key = hasVia ? `${oLat},${oLng}|${vLat},${vLng}|${dLat},${dLng}` : `${oLat},${oLng}|${dLat},${dLng}`
     if (key !== lastKeyRef.current) {
       lastKeyRef.current = key
       fittedRef.current = false
@@ -131,10 +138,16 @@ function FitToRoute({ route, routeLine, suspend }) {
     if (fittedRef.current) return
 
     const line = Array.isArray(routeLine) && routeLine.length ? routeLine : null
-    const endpointPts = [
-      [Number(route?.origin?.lat), Number(route?.origin?.lng)],
-      [Number(route?.destination?.lat), Number(route?.destination?.lng)],
-    ]
+    const endpointPts = hasVia
+      ? [
+          [oLat, oLng],
+          [vLat, vLng],
+          [dLat, dLng],
+        ]
+      : [
+          [oLat, oLng],
+          [dLat, dLng],
+        ]
 
     const fit = (pts) => {
       try {
@@ -175,13 +188,22 @@ function MapReady({ onMapReady }) {
 }
 
 /** After selection (e.g. story link), open that marker’s popup once the map finishes moving. */
-function OpenPopupForSelection({ selectedLocation, suspend, markerRefs }) {
+function OpenPopupForSelection({ selectedLocation, suspend, markerRefs, route }) {
   const map = useMap()
 
   useEffect(() => {
     if (suspend) return
     const id = selectedLocation?.id
     if (!id || id === 'geocode') return
+
+    // While a route is active, route mode keeps endpoint popups closed/minimized; auto-opening
+    // here fights `closePopup` and can thrash Leaflet (e.g. _adjustPan on a torn-down overlay).
+    if (route) {
+      const oid = route?.origin?.id ?? null
+      const did = route?.destination?.id ?? null
+      if (oid != null && String(oid) === String(id)) return
+      if (did != null && String(did) === String(id)) return
+    }
 
     const marker = markerRefs.current[id]
     if (!marker || typeof marker.openPopup !== 'function') return
@@ -202,7 +224,7 @@ function OpenPopupForSelection({ selectedLocation, suspend, markerRefs }) {
       map.off('moveend', open)
       window.clearTimeout(fallback)
     }
-  }, [map, markerRefs, selectedLocation, suspend])
+  }, [map, markerRefs, route, selectedLocation?.id, suspend])
 
   return null
 }
@@ -226,72 +248,6 @@ function bearingDeg(lat1, lng1, lat2, lng2) {
   const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ)
   const θ = Math.atan2(y, x)
   return (toDeg(θ) + 360) % 360
-}
-
-function midpointOnLine(line) {
-  const pts = Array.isArray(line) ? line : []
-  if (pts.length < 2) return null
-  // Pick the point at half the cumulative haversine distance.
-  const segKm = []
-  let total = 0
-  for (let i = 1; i < pts.length; i += 1) {
-    const [lat1, lng1] = pts[i - 1]
-    const [lat2, lng2] = pts[i]
-    const d = haversineKm(lat1, lng1, lat2, lng2)
-    segKm.push(d)
-    total += d
-  }
-  if (!total) return { lat: pts[Math.floor(pts.length / 2)][0], lng: pts[Math.floor(pts.length / 2)][1] }
-  const half = total / 2
-  let acc = 0
-  for (let i = 1; i < pts.length; i += 1) {
-    const d = segKm[i - 1] ?? 0
-    if (acc + d >= half) {
-      const t = d > 0 ? (half - acc) / d : 0
-      const [lat1, lng1] = pts[i - 1]
-      const [lat2, lng2] = pts[i]
-      return { lat: lat1 + (lat2 - lat1) * t, lng: lng1 + (lng2 - lng1) * t }
-    }
-    acc += d
-  }
-  const last = pts[pts.length - 1]
-  return { lat: last[0], lng: last[1] }
-}
-
-function minDistanceKmToLine(point, line) {
-  const lat = Number(point?.latitude ?? point?.lat)
-  const lng = Number(point?.longitude ?? point?.lng)
-  if (![lat, lng].every(Number.isFinite)) return Infinity
-  const pts = Array.isArray(line) ? line : []
-  if (pts.length < 2) return Infinity
-
-  // Equirectangular approximation for small distances.
-  const toRad = (d) => (d * Math.PI) / 180
-  const lat0 = toRad(lat)
-  const mPerDegLat = 111_132
-  const mPerDegLng = 111_320 * Math.cos(lat0)
-  const px = lng * mPerDegLng
-  const py = lat * mPerDegLat
-
-  let bestM = Infinity
-  for (let i = 1; i < pts.length; i += 1) {
-    const [lat1, lng1] = pts[i - 1]
-    const [lat2, lng2] = pts[i]
-    const x1 = lng1 * mPerDegLng
-    const y1 = lat1 * mPerDegLat
-    const x2 = lng2 * mPerDegLng
-    const y2 = lat2 * mPerDegLat
-    const dx = x2 - x1
-    const dy = y2 - y1
-    const len2 = dx * dx + dy * dy
-    if (!len2) continue
-    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2))
-    const cx = x1 + dx * t
-    const cy = y1 + dy * t
-    const distM = Math.hypot(px - cx, py - cy)
-    if (distM < bestM) bestM = distM
-  }
-  return bestM / 1000
 }
 
 function PopupHeader({ title, onMinimize }) {
@@ -518,8 +474,6 @@ export default function Map({
   const [isLocating, setIsLocating] = useState(false)
   const [localRoute, setLocalRoute] = useState(null)
   const [routeLine, setRouteLine] = useState(null) // [[lat,lng], ...]
-  const [routeSearchMarker, setRouteSearchMarker] = useState(null)
-  const [routeMidPos, setRouteMidPos] = useState(null) // {x,y} in map container coords
   const [minimizedLocationIds, setMinimizedLocationIds] = useState(() => new Set())
   const routeFetchRef = useRef(null)
   const markerRefs = useRef({})
@@ -550,69 +504,54 @@ export default function Map({
 
   const route = routeProp ?? localRoute
   const setRoute = onRouteChange ?? setLocalRoute
-  const routeMid = useMemo(() => {
-    const fromLine = midpointOnLine(routeLine)
-    if (fromLine) return fromLine
+  const routeOriginId = route?.origin?.id ?? null
+  const routeDestId = route?.destination?.id ?? null
+  const routeViaId = route?.via?.id ?? null
+
+  const routeGeometryKey = useMemo(() => {
+    if (!route) return ''
     const oLat = Number(route?.origin?.lat)
     const oLng = Number(route?.origin?.lng)
     const dLat = Number(route?.destination?.lat)
     const dLng = Number(route?.destination?.lng)
-    if (![oLat, oLng, dLat, dLng].every(Number.isFinite)) return null
-    return { lat: (oLat + dLat) / 2, lng: (oLng + dLng) / 2 }
-  }, [route, routeLine])
+    const vLat = Number(route?.via?.lat)
+    const vLng = Number(route?.via?.lng)
+    const viaPart = [vLat, vLng].every(Number.isFinite) ? `${vLat},${vLng}` : ''
+    if (![oLat, oLng, dLat, dLng].every(Number.isFinite)) return ''
+    return `${oLat},${oLng}|${viaPart}|${dLat},${dLng}`
+  }, [
+    route,
+    route?.origin?.lat,
+    route?.origin?.lng,
+    route?.via?.lat,
+    route?.via?.lng,
+    route?.destination?.lat,
+    route?.destination?.lng,
+  ])
 
-  const routeScopedCandidates = useMemo(() => {
-    const maxKm = 0.35
-    if (!route) return []
-    if (!Array.isArray(routeLine) || routeLine.length < 2) return locations ?? []
-    return (locations ?? []).filter((loc) => minDistanceKmToLine(loc, routeLine) <= maxKm)
-  }, [locations, route, routeLine])
-
-  useEffect(() => {
-    if (!route) {
-      setRouteMidPos(null)
-      return
-    }
-    const map = mapInstanceRef.current
-    if (!map || !routeMid) return
-    const update = () => {
-      try {
-        const p = map.latLngToContainerPoint([routeMid.lat, routeMid.lng])
-        setRouteMidPos({ x: p.x, y: p.y })
-      } catch {
-        // ignore
-      }
-    }
-    update()
-    map.on('move', update)
-    map.on('zoom', update)
-    return () => {
-      map.off('move', update)
-      map.off('zoom', update)
-    }
-  }, [route, routeMid, mapInstance])
-  const routeOriginId = route?.origin?.id ?? null
-  const routeDestId = route?.destination?.id ?? null
-
-  // When a walking route is active, always show minimized labels for BOTH endpoints,
-  // and close any open popup so the route stays visible.
+  // When a walking route is active, show minimized labels for endpoints (and via when settled).
+  // Skip global closePopup while `focusVia` so the newly picked stop can keep its popup open.
   useEffect(() => {
     if (!route) {
       setMinimizedLocationIds((prev) => (prev?.size ? new Set() : prev))
       return
     }
+    const focusVia = route?.focusVia === true
     setMinimizedLocationIds(() => {
       const next = new Set()
       if (routeOriginId != null) next.add(routeOriginId)
       if (routeDestId != null) next.add(routeDestId)
+      if (routeViaId != null && !focusVia) next.add(routeViaId)
       return next
     })
-    try {
-      mapInstanceRef.current?.closePopup?.()
-    } catch {
-      // ignore
+    if (!route?.focusVia) {
+      try {
+        mapInstanceRef.current?.closePopup?.()
+      } catch {
+        // ignore
+      }
     }
-  }, [route, routeOriginId, routeDestId])
+  }, [route, routeOriginId, routeDestId, routeViaId])
 
   // Intentionally disable the "walking icon" origin marker.
   // In route mode the origin should keep the original grey pin.
@@ -622,7 +561,6 @@ export default function Map({
     const r = route
     if (!r) {
       setRouteLine(null)
-      setRouteSearchMarker(null)
       routeFetchRef.current?.abort?.()
       routeFetchRef.current = null
       return
@@ -632,6 +570,10 @@ export default function Map({
     const oLng = Number(r?.origin?.lng)
     const dLat = Number(r?.destination?.lat)
     const dLng = Number(r?.destination?.lng)
+    const vLat = Number(r?.via?.lat)
+    const vLng = Number(r?.via?.lng)
+    const hasVia = [vLat, vLng].every(Number.isFinite)
+
     if (![oLat, oLng, dLat, dLng].every(Number.isFinite)) {
       setRouteLine(null)
       return
@@ -641,31 +583,56 @@ export default function Map({
     const ac = new AbortController()
     routeFetchRef.current = ac
 
-    // OSRM demo server profiles are typically: driving | bike | foot
-    const url = `https://router.project-osrm.org/route/v1/foot/${oLng},${oLat};${dLng},${dLat}?overview=full&geometries=geojson`
-    fetch(url, { signal: ac.signal })
-      .then(async (res) => {
+    const parseLine = (json) => {
+      const coords = json?.routes?.[0]?.geometry?.coordinates
+      if (!Array.isArray(coords) || !coords.length) throw new Error('No route geometry')
+      const line = coords
+        .map((c) => [Number(c?.[1]), Number(c?.[0])])
+        .filter(([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng))
+      if (!line.length) throw new Error('No valid route points')
+      return line
+    }
+
+    const fetchLeg = (aLat, aLng, bLat, bLng) => {
+      const url = `https://router.project-osrm.org/route/v1/foot/${aLng},${aLat};${bLng},${bLat}?overview=full&geometries=geojson`
+      return fetch(url, { signal: ac.signal }).then(async (res) => {
         if (!res.ok) throw new Error(`Route failed (${res.status})`)
         const json = await res.json()
-        const coords = json?.routes?.[0]?.geometry?.coordinates
-        if (!Array.isArray(coords) || !coords.length) throw new Error('No route geometry')
-        const line = coords
-          .map((c) => [Number(c?.[1]), Number(c?.[0])])
-          .filter(([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng))
-        if (!line.length) throw new Error('No valid route points')
-        setRouteLine(line)
+        return parseLine(json)
       })
-      .catch((e) => {
+    }
+
+    ;(async () => {
+      try {
+        if (!hasVia) {
+          const line = await fetchLeg(oLat, oLng, dLat, dLng)
+          setRouteLine(line)
+          return
+        }
+        const line1 = await fetchLeg(oLat, oLng, vLat, vLng)
+        const line2 = await fetchLeg(vLat, vLng, dLat, dLng)
+        const merged =
+          line1.length && line2.length ? [...line1, ...line2.slice(1)] : line1.length ? line1 : line2
+        setRouteLine(merged)
+      } catch (e) {
         if (e?.name === 'AbortError') return
-        // Fallback: straight line between points
-        setRouteLine([
-          [oLat, oLng],
-          [dLat, dLng],
-        ])
-      })
+        if (!hasVia) {
+          setRouteLine([
+            [oLat, oLng],
+            [dLat, dLng],
+          ])
+        } else {
+          setRouteLine([
+            [oLat, oLng],
+            [vLat, vLng],
+            [dLat, dLng],
+          ])
+        }
+      }
+    })()
 
     return () => ac.abort()
-  }, [route])
+  }, [routeGeometryKey])
 
 
   const pinInactive = useMemo(
@@ -813,63 +780,13 @@ export default function Map({
     setRoute({
       origin: { id: null, lat: uLat, lng: uLng, name: t('map.myLocation') },
       destination: { id: loc?.id ?? null, lat: dLat, lng: dLng, name: String(loc?.name ?? '') },
+      via: undefined,
+      focusVia: undefined,
     })
   }
 
   return (
     <div className="storymap-map-root relative h-full w-full min-h-0 bg-zinc-200">
-      {route && routeMidPos ? (
-        <div
-          className="pointer-events-auto absolute z-[1200]"
-          style={{
-            left: `${routeMidPos.x}px`,
-            top: `${routeMidPos.y}px`,
-            transform: 'translate(-50%, -50%)',
-            width: 'min(360px, 80vw)',
-          }}
-          onMouseDown={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-          }}
-          onClick={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-          }}
-        >
-          <div className="rounded-2xl bg-white/95 p-2 shadow-lg ring-1 ring-zinc-200/80 backdrop-blur-sm">
-            <AddressSearchBar
-              localLocations={routeScopedCandidates}
-              floating
-              onOpenChange={(v) => onWhereToGoSearchOpenChange?.(v)}
-              prefixSlot={
-                <span className="rounded-full bg-zinc-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-600">
-                  On route
-                </span>
-              }
-              onPick={(r) => {
-                const lat = Number(r?.lat)
-                const lon = Number(r?.lon)
-                if (![lat, lon].every(Number.isFinite)) return
-                setRouteSearchMarker({
-                  id: 'route-search',
-                  name: r?.display_name ?? '',
-                  latitude: lat,
-                  longitude: lon,
-                })
-                try {
-                  mapInstanceRef.current?.flyTo?.([lat, lon], Math.max(mapInstanceRef.current?.getZoom?.() ?? 14, 15), { duration: 0.75 })
-                } catch {
-                  // ignore
-                }
-              }}
-              onPickSavedLocation={(loc) => {
-                setRouteSearchMarker(null)
-                onSelectLocation?.(loc)
-              }}
-            />
-          </div>
-        </div>
-      ) : null}
       {highlightedListName ? (
         <div className="pointer-events-none absolute bottom-4 left-1/2 z-[850] flex -translate-x-1/2 items-center gap-2">
           <div className="pointer-events-auto inline-flex max-w-[80vw] items-center gap-2 rounded-full bg-white px-3 py-2 text-sm font-medium text-zinc-800 shadow-lg ring-1 ring-zinc-200/90">
@@ -971,6 +888,7 @@ export default function Map({
           selectedLocation={selectedLocation}
           suspend={!!clickedLatLng}
           markerRefs={markerRefs}
+          route={route}
         />
 
         {route ? (
@@ -1007,26 +925,14 @@ export default function Map({
               radius={7}
               pathOptions={{ color: '#2563eb', fillColor: '#2563eb', fillOpacity: 0.95, weight: 2 }}
             />
+            {route.via && [Number(route.via.lat), Number(route.via.lng)].every(Number.isFinite) ? (
+              <CircleMarker
+                center={[route.via.lat, route.via.lng]}
+                radius={7}
+                pathOptions={{ color: '#2563eb', fillColor: '#2563eb', fillOpacity: 0.95, weight: 2 }}
+              />
+            ) : null}
           </>
-        ) : null}
-
-        {routeSearchMarker && !clickedLatLng ? (
-          <Marker
-            position={[routeSearchMarker.latitude, routeSearchMarker.longitude]}
-            icon={pinActive}
-            eventHandlers={{
-              click: () => setRouteSearchMarker(null),
-            }}
-          >
-            <Popup closeButton={false}>
-              <div className="storymap-popup-card w-[min(100vw-2rem,320px)] max-w-[320px] overflow-hidden rounded-2xl bg-white shadow-lg">
-                <PopupHeader title={t('map.searchResult')} />
-                <div className="max-h-[min(60vh,180px)] overflow-y-auto p-3 text-sm text-zinc-700">
-                  {routeSearchMarker.name}
-                </div>
-              </div>
-            </Popup>
-          </Marker>
         ) : null}
 
         {clickedLatLng ? (
@@ -1094,6 +1000,8 @@ export default function Map({
           const isRouteOrigin = route && String(route?.origin?.id ?? '') && String(route?.origin?.id ?? '') === String(loc.id)
           const isRouteDestination =
             route && String(route?.destination?.id ?? '') && String(route?.destination?.id ?? '') === String(loc.id)
+          const isRouteVia =
+            route && routeViaId != null && String(routeViaId) === String(loc.id)
 
           const openFromLabel = () => {
             setMinimizedLocationIds((prev) => {
@@ -1120,7 +1028,7 @@ export default function Map({
               icon={
                 isRouteOrigin
                   ? pinInactive
-                  : isRouteDestination
+                  : isRouteDestination || isRouteVia
                     ? pinActive
                   : isVibeHighlighted && hasActiveVibe
                   ? pinVibeOrange
@@ -1153,12 +1061,14 @@ export default function Map({
                   })
                 },
                 popupclose: () => {
-                  // In route mode, when the popup closes, revert back to minimized for endpoints.
                   if (!route) return
-                  const isEndpoint =
-                    (routeOriginId != null && String(routeOriginId) === String(loc.id)) ||
-                    (routeDestId != null && String(routeDestId) === String(loc.id))
-                  if (!isEndpoint) return
+                  const isOrigin = routeOriginId != null && String(routeOriginId) === String(loc.id)
+                  const isDest = routeDestId != null && String(routeDestId) === String(loc.id)
+                  const isVia = routeViaId != null && String(routeViaId) === String(loc.id)
+                  if (!isOrigin && !isDest && !isVia) return
+                  if (isVia && route?.focusVia) {
+                    setRoute((prev) => (prev && typeof prev === 'object' ? { ...prev, focusVia: false } : prev))
+                  }
                   setMinimizedLocationIds((prev) => {
                     if (prev?.has?.(loc.id)) return prev
                     const next = new Set(prev)
@@ -1216,15 +1126,17 @@ export default function Map({
 
                     <OpeningHoursRow value={loc.opening_hours} t={t} />
 
-                    <WhereToGoNextMapPopup
-                      currentLocation={loc}
-                      candidates={locations}
-                      onSelectLocation={onSelectLocation}
-                      vibeLanguage={storyLanguage}
-                      onRouteChange={(next) => setRoute(next)}
-                      onSearchOpenChange={onWhereToGoSearchOpenChange}
-                      savedLocationIds={savedLocationIds}
-                    />
+                    {!route ? (
+                      <WhereToGoNextMapPopup
+                        currentLocation={loc}
+                        candidates={locations}
+                        onSelectLocation={onSelectLocation}
+                        vibeLanguage={storyLanguage}
+                        onRouteChange={(next) => setRoute(next)}
+                        onSearchOpenChange={onWhereToGoSearchOpenChange}
+                        savedLocationIds={savedLocationIds}
+                      />
+                    ) : null}
 
                     <button
                       type="button"

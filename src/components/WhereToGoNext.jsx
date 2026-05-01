@@ -68,6 +68,8 @@ export default function WhereToGoNext({
     onRouteChange?.({
       origin: { id: currentLocation?.id ?? null, lat, lng: lon, name: currentLocation?.name ?? '' },
       destination: { id: dest?.id ?? null, lat: dLat, lng: dLng, name: dest?.name ?? dest?.display_name ?? '' },
+      via: undefined,
+      focusVia: undefined,
     })
   }
 
