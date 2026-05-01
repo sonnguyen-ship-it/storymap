@@ -42,6 +42,7 @@ export default function AddressSearchBar({
   onOpenChange,
   prefixSlot,
   closeSignal,
+  autoFocus = false,
 }) {
   const { t } = useI18n()
   const [q, setQ] = useState('')
@@ -369,6 +370,7 @@ export default function AddressSearchBar({
           placeholder={t('search.placeholder')}
           className="min-w-0 flex-1 border-0 bg-transparent text-sm text-zinc-800 outline-none placeholder:text-zinc-400"
           autoComplete="off"
+          autoFocus={autoFocus}
           aria-label={t('search.ariaLabel')}
         />
         {loading ? <span className="shrink-0 text-xs text-zinc-400">…</span> : null}

@@ -118,6 +118,36 @@ export default function EditLocationModal({
         }
       }
 
+      // Mirror deleted image blocks into the other language too (photos are treated as shared).
+      if (Array.isArray(next) && Array.isArray(cur) && next.length < cur.length) {
+        const curImg = new Set(
+          cur
+            .filter((b) => b?.type === 'image')
+            .map((b) => String(b?.url ?? '').trim())
+            .filter(Boolean),
+        )
+        const nextImg = new Set(
+          next
+            .filter((b) => b?.type === 'image')
+            .map((b) => String(b?.url ?? '').trim())
+            .filter(Boolean),
+        )
+        const deleted = []
+        for (const u of curImg) {
+          if (!nextImg.has(u)) deleted.push(u)
+        }
+        if (deleted.length) {
+          nextState = {
+            ...nextState,
+            [otherLang]: (other ?? []).filter((b) => {
+              if (b?.type !== 'image') return true
+              const u = String(b?.url ?? '').trim()
+              return !deleted.includes(u)
+            }),
+          }
+        }
+      }
+
       return nextState
     })
   }
