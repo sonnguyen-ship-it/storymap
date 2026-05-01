@@ -7,6 +7,7 @@ import { firstImageUrlFromBlocks, getStoryForLanguage, parseStory, storyUsesBloc
 import { useI18n } from '../i18n/useI18n.js'
 import { WhereToGoNextMapPopup } from './WhereToGoNext.jsx'
 import { Copy, Heart, LocateFixed, Minimize2, Navigation, Pencil, Share2, Trash2, X } from 'lucide-react'
+import { haversineKm } from '../lib/nearby.js'
 /**
  * Leaflet closes popups on map click using `preclick`, then the same gesture still fires a map `click`.
  * That click would otherwise start "add new location". We ignore the first map click after any popup closes,
@@ -481,6 +482,8 @@ export default function Map({
   const mapClickGuardsRef = useRef({ ignoreNext: false, timer: null })
   const mapInstanceRef = useRef(null)
   const watchIdRef = useRef(null)
+  /** When set, the next successful GPS fix applies a walking route from that fix to this location. */
+  const pendingWalkRouteTargetRef = useRef(null)
   // When locating, we "fly" once on the first successful fix, then stop auto-flying
   // so users can pan/zoom freely.
   const shouldFlyToUserRef = useRef(false)
@@ -504,6 +507,11 @@ export default function Map({
 
   const route = routeProp ?? localRoute
   const setRoute = onRouteChange ?? setLocalRoute
+
+  useEffect(() => {
+    if (!route) pendingWalkRouteTargetRef.current = null
+  }, [route])
+
   const routeOriginId = route?.origin?.id ?? null
   const routeDestId = route?.destination?.id ?? null
   const routeViaId = route?.via?.id ?? null
@@ -527,6 +535,47 @@ export default function Map({
     route?.via?.lng,
     route?.destination?.lat,
     route?.destination?.lng,
+  ])
+
+  // Keep OSRM origin aligned with live GPS when the route started from "my location" (origin.id == null).
+  const LIVE_ROUTE_ORIGIN_MIN_MOVE_M = 12
+  useEffect(() => {
+    if (!route || !userLocation) return
+    if (routeOriginId != null) return
+
+    const uLat = Number(userLocation.latitude)
+    const uLng = Number(userLocation.longitude)
+    const oLat = Number(route?.origin?.lat)
+    const oLng = Number(route?.origin?.lng)
+    if (![uLat, uLng, oLat, oLng].every(Number.isFinite)) return
+
+    const moveM = haversineKm(uLat, uLng, oLat, oLng) * 1000
+    if (moveM < LIVE_ROUTE_ORIGIN_MIN_MOVE_M) return
+
+    setRoute((prev) => {
+      if (!prev || typeof prev !== 'object') return prev
+      if (prev.origin?.id != null) return prev
+      const pLat = Number(prev.origin?.lat)
+      const pLng = Number(prev.origin?.lng)
+      if (![pLat, pLng].every(Number.isFinite)) return prev
+      if (haversineKm(uLat, uLng, pLat, pLng) * 1000 < LIVE_ROUTE_ORIGIN_MIN_MOVE_M) return prev
+      return {
+        ...prev,
+        origin: {
+          ...prev.origin,
+          lat: uLat,
+          lng: uLng,
+          name: String(prev.origin?.name ?? '').trim() || t('map.myLocation'),
+        },
+      }
+    })
+  }, [
+    route,
+    routeOriginId,
+    userLocation?.latitude,
+    userLocation?.longitude,
+    setRoute,
+    t,
   ])
 
   // When a walking route is active, show minimized labels for endpoints (and via when settled).
@@ -709,9 +758,26 @@ export default function Map({
     }
   }, [])
 
+  function tryFlushPendingWalkRoute(lat, lng) {
+    const target = pendingWalkRouteTargetRef.current
+    if (!target) return
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return
+    const dLat = Number(target?.latitude)
+    const dLng = Number(target?.longitude)
+    if (![dLat, dLng].every(Number.isFinite)) return
+    pendingWalkRouteTargetRef.current = null
+    setRoute({
+      origin: { id: null, lat, lng, name: t('map.myLocation') },
+      destination: { id: target?.id ?? null, lat: dLat, lng: dLng, name: String(target?.name ?? '') },
+      via: undefined,
+      focusVia: undefined,
+    })
+  }
+
   function startLocationTracking() {
     if (!navigator?.geolocation) {
       setTrackingError(t('map.locationUnavailable'))
+      pendingWalkRouteTargetRef.current = null
       return
     }
     setIsLocating(true)
@@ -728,6 +794,7 @@ export default function Map({
       if (!ok) return
       const next = { latitude: lat, longitude: lng }
       setUserLocation(next)
+      tryFlushPendingWalkRoute(lat, lng)
       if (shouldFlyToUserRef.current && map?.flyTo && typeof map.getZoom === 'function') {
         shouldFlyToUserRef.current = false
         try {
@@ -762,27 +829,23 @@ export default function Map({
       () => {
         setIsLocating(false)
         setTrackingError(t('map.locationUnavailable'))
+        pendingWalkRouteTargetRef.current = null
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 },
     )
   }
 
+  /** Directions: request GPS (or refresh watch), then build A→B walk once a fix arrives. */
   function startWalkingRouteFromMyLocationTo(loc) {
-    const uLat = Number(userLocation?.latitude)
-    const uLng = Number(userLocation?.longitude)
-    if (![uLat, uLng].every(Number.isFinite)) {
-      window.alert(t('map.walkFromMyLocationNeedLocate'))
-      return
-    }
     const dLat = Number(loc?.latitude)
     const dLng = Number(loc?.longitude)
     if (![dLat, dLng].every(Number.isFinite)) return
-    setRoute({
-      origin: { id: null, lat: uLat, lng: uLng, name: t('map.myLocation') },
-      destination: { id: loc?.id ?? null, lat: dLat, lng: dLng, name: String(loc?.name ?? '') },
-      via: undefined,
-      focusVia: undefined,
-    })
+    if (!navigator?.geolocation) {
+      window.alert(t('map.locationUnavailable'))
+      return
+    }
+    pendingWalkRouteTargetRef.current = loc
+    startLocationTracking()
   }
 
   return (
