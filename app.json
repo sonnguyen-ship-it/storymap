@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "Sesame",
+    "slug": "sesame",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.vietnet.mobile"
+    },
+    "android": {
+      "package": "app.vietnet.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "backgroundColor": "#F2F2F7",
+      "display": "standalone",
+      "meta": {
+        "viewport": "width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"
+      }
+    },
+    "plugins": [
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Cho phép Sesame dùng camera cho Instant & tin nhắn.",
+          "photosPermission": "Sesame cần quyền ảnh để gửi ảnh và sticker."
+        }
+      ]
+    ]
+  }
+}

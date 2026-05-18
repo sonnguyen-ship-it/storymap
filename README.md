@@ -1,88 +1,50 @@
-# StoryMap (React + Vite + Supabase + Leaflet)
+# VietNet
 
-## Quickstart
+Business matching feed (Expo / React Native).
+
+**Infrastructure (names unchanged):**
+
+| Resource | Name / URL | Used for |
+|----------|------------|----------|
+| GitHub | [sonnguyen-ship-it/storymap](https://github.com/sonnguyen-ship-it/storymap) | VietNet source |
+| Supabase | `imcagnghvsjlikslkupc` | VietNet database & auth |
+| Local folder | `story-map/` | VietNet app |
+
+The old StoryMap map app is gone from this repo; the same GitHub repo and Supabase project now power VietNet.
+
+## Run locally
 
 ```bash
 npm install
-npm run dev
+npm start
 ```
 
-Create a `.env.local` file:
+Press `i` (iOS Simulator), `a` (Android), or scan the QR code in Expo Go.
+
+## Environment
+
+Copy `.env.example` → `.env`:
+
+- `EXPO_PUBLIC_SUPABASE_URL`
+- `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+- `EXPO_PUBLIC_DEMO_USER_ID` — Supabase Auth user UID for demo posts / MyNet
+
+## Database
+
+In [Supabase SQL Editor](https://supabase.com/dashboard/project/imcagnghvsjlikslkupc/sql), run once:
+
+`supabase/apply-vietnet.sql`
+
+This drops legacy StoryMap tables and creates `feed_posts`, `feed_comments`, and `mynet_items`.
+
+Optional: remove the unused `story-images` bucket under **Storage** in the dashboard (cannot delete via SQL).
+
+## App Store builds
 
 ```bash
-VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
-VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+npm install -g eas-cli
+eas build --platform ios --profile production
+eas submit --platform ios
 ```
 
-## Supabase setup
-
-### 1) Tables + RLS (SQL Editor)
-
-Run this in the Supabase SQL editor:
-
-```sql
-create extension if not exists "pgcrypto";
-
-create table if not exists public.locations (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users(id) on delete cascade,
-  name text not null,
-  latitude float8 not null,
-  longitude float8 not null,
-  story text not null,
-  image_url text,
-  created_at timestamptz not null default now()
-);
-
-create table if not exists public.saved_locations (
-  user_id uuid not null references auth.users(id) on delete cascade,
-  location_id uuid not null references public.locations(id) on delete cascade,
-  created_at timestamptz not null default now(),
-  primary key (user_id, location_id)
-);
-
-alter table public.locations enable row level security;
-alter table public.saved_locations enable row level security;
-
-create policy "locations_select_own"
-  on public.locations for select
-  using (auth.uid() = user_id);
-
-create policy "locations_insert_own"
-  on public.locations for insert
-  with check (auth.uid() = user_id);
-
-create policy "locations_update_own"
-  on public.locations for update
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
-create policy "locations_delete_own"
-  on public.locations for delete
-  using (auth.uid() = user_id);
-
-create policy "saved_locations_select_own"
-  on public.saved_locations for select
-  using (auth.uid() = user_id);
-
-create policy "saved_locations_insert_own"
-  on public.saved_locations for insert
-  with check (auth.uid() = user_id);
-
-create policy "saved_locations_delete_own"
-  on public.saved_locations for delete
-  using (auth.uid() = user_id);
-```
-
-### 2) Auth
-
-In Supabase Dashboard → Authentication:
-- Enable **Email** provider
-- (Optional) disable email confirmations for local prototyping
-
-### 3) Storage bucket for images
-
-Create a bucket named `story-images`.
-
-For an MVP, make the bucket **Public** so the app can display images via `getPublicUrl`.
-
+Bundle ID: `app.vietnet.mobile` (see `app.json`).
